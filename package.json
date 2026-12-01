@@ -78,6 +78,23 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Auralis"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dir"
+        }
+      ],
+      "icon": "assets/icon.png",
+      "category": "public.app-category.music",
+      "identity": null,
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Auralis shares your library with streamers and the Auralis iPhone app on your local network.",
+        "NSBonjourServices": [
+          "_auralis._tcp"
+        ]
+      }
     }
   }
 }

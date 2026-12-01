@@ -1,4 +1,4 @@
-name: Build Windows Installer
+name: Build Desktop Installers
 
 # Auto-update requires the installer + latest.yml to live on a GitHub Release.
 # Publishing a Release is therefore the trigger — regardless of whether the tag
@@ -67,3 +67,66 @@ jobs:
             release/Auralis-Setup-*.exe
             release/latest.yml
             release/*.blockmap
+
+  # macOS: one .dmg per architecture. Not signed with an Apple Developer ID, so
+  # the app is ad-hoc signed (required to run on Apple Silicon) and the first
+  # launch needs right-click → Open. Auto-update is off on macOS for the same reason.
+  build-mac:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.release_tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # npm_config_arch makes ffmpeg-static and audify fetch binaries for the
+      # target architecture (x64 is cross-built on the Apple Silicon runner).
+      - name: Install dependencies
+        run: npm ci
+        env:
+          npm_config_arch: ${{ matrix.arch }}
+
+      - name: Check native binaries match the target
+        run: |
+          file node_modules/ffmpeg-static/ffmpeg node_modules/audify/build/Release/audify.node
+          file node_modules/ffmpeg-static/ffmpeg | grep -q "${{ matrix.arch == 'x64' && 'x86_64' || 'arm64' }}"
+
+      - name: Build app
+        run: npx electron-builder --mac dir --${{ matrix.arch }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Ad-hoc sign and make .dmg
+        run: |
+          set -e
+          APP=$(ls -d release/mac*/Auralis.app | head -n 1)
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          VERSION=$(node -p "require('./package.json').version")
+          mkdir -p dmg-root
+          cp -R "$APP" dmg-root/
+          ln -s /Applications dmg-root/Applications
+          hdiutil create -volname "Auralis" -srcfolder dmg-root -ov -format UDZO \
+            "release/Auralis-${VERSION}-mac-${{ matrix.arch }}.dmg"
+          ls -la release/*.dmg
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Auralis-mac-${{ matrix.arch }}
+          path: release/Auralis-*-mac-*.dmg
+
+      - name: Attach .dmg to release
+        if: github.event_name == 'release' || github.event.inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.release_tag }}
+          files: release/Auralis-*-mac-*.dmg

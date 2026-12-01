@@ -1626,3 +1626,7 @@ body.mini { background: transparent; }
 #iphone-pair-state { margin-bottom: 14px; }
 .iphone-paired { color: var(--accent); font-weight: 600; }
 .iphone-error { color: var(--danger); }
+
+/* ── macOS: native traffic lights replace the custom window buttons ── */
+body.platform-darwin #titlebar { padding-left: 84px; }
+body.platform-darwin .titlebar-controls { display: none; }

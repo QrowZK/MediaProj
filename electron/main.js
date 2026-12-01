@@ -1,6 +1,8 @@
 'use strict';
 
 const { app, BrowserWindow, ipcMain, dialog, protocol, shell, Menu, safeStorage } = require('electron');
+
+const IS_MAC = process.platform === 'darwin';
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -1192,8 +1194,9 @@ async function isAllowedIrPath(p) {
 let updater = null;
 
 function setupAutoUpdater() {
-  // In dev there is no app-update.yml and nothing to update against.
-  if (app.isPackaged) {
+  // In dev there is no app-update.yml and nothing to update against. The Mac
+  // build isn't signed with an Apple Developer ID, which Squirrel.Mac requires.
+  if (app.isPackaged && !IS_MAC) {
     try {
       ({ autoUpdater: updater } = require('electron-updater'));
       updater.autoDownload = true;
@@ -1208,7 +1211,7 @@ function setupAutoUpdater() {
   }
 
   ipcMain.handle('update:check', async () => {
-    if (!updater) return { supported: false };
+    if (!updater) return { supported: false, reason: IS_MAC && app.isPackaged ? 'mac' : 'dev' };
     try {
       const res = await updater.checkForUpdates();
       const available = !!res?.updateInfo &&
@@ -1249,9 +1252,11 @@ function setMiniMode(on) {
     mainWindow.setSize(MINI_SIZE[0], MINI_SIZE[1]);
     mainWindow.setAlwaysOnTop(true, 'floating');
     mainWindow.setResizable(false);
+    if (IS_MAC) mainWindow.setWindowButtonVisibility(false); // mini view has its own controls
   } else {
     mainWindow.setAlwaysOnTop(false);
     mainWindow.setResizable(true);
+    if (IS_MAC) mainWindow.setWindowButtonVisibility(true);
     mainWindow.setMinimumSize(980, 640);
     if (savedBounds) mainWindow.setBounds(savedBounds);
     else mainWindow.setSize(1440, 900);
@@ -1269,8 +1274,10 @@ function createWindow() {
     height: 900,
     minWidth: 980,
     minHeight: 640,
-    frame: false,
-    titleBarStyle: 'hidden',
+    // macOS keeps its own traffic-light buttons; Windows/Linux draw ours.
+    ...(IS_MAC
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 15 } }
+      : { frame: false, titleBarStyle: 'hidden' }),
     backgroundColor: '#0b0c10',
     show: false,
     icon: path.join(__dirname, '..', 'assets', 'icon.png'),
@@ -1312,7 +1319,11 @@ function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-Menu.setApplicationMenu(null);
+// Windows/Linux: no menu bar (the UI has its own controls). macOS needs an app
+// menu, or Cmd+Q, Cmd+C/V and Cmd+W stop working.
+Menu.setApplicationMenu(IS_MAC
+  ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
+  : null);
 
 // Honor environment proxies (corporate networks, sandboxes). Chromium picks up
 // OS-level proxy settings natively; env vars need to be forwarded explicitly.

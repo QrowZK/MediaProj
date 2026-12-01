@@ -7,6 +7,13 @@ import { NativeEngineProxy } from './native-player.js';
 import { ZoneEngineProxy } from './upnp-player.js';
 import { SpectrumVisualizer, VuMeter } from './visualizer.js';
 
+// Platform class first, so macOS styling applies before the first paint.
+document.body.classList.add('platform-' + (window.auralis.platform || 'unknown'));
+if (window.auralis.platform === 'darwin') {
+  const k = document.querySelector('#titlebar kbd');
+  if (k) k.textContent = '⌘ F';
+}
+
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 
@@ -1545,7 +1552,11 @@ async function renderSettings() {
     const status = $('#update-status');
     status.textContent = 'Checking…';
     const res = await window.auralis.updates.check();
-    if (!res.supported) status.textContent = 'Updates apply to the installed app (not dev mode).';
+    if (!res.supported) {
+      status.textContent = res.reason === 'mac'
+        ? 'On a Mac, download new versions from the GitHub releases page.'
+        : 'Updates apply to the installed app (not dev mode).';
+    }
     else if (res.error) status.textContent = 'Check failed: ' + res.error;
     else if (res.available) status.textContent = `Version ${res.version} found — downloading in the background…`;
     else status.textContent = 'You’re up to date.';
@@ -3550,7 +3561,7 @@ $('#search-input').addEventListener('input', (e) => {
 
 document.addEventListener('keydown', (e) => {
   const typing = e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT';
-  if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
     e.preventDefault();
     $('#search-input').focus();
     return;

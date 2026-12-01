@@ -3,6 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('auralis', {
+  platform: process.platform,
   library: {
     get: () => ipcRenderer.invoke('library:get'),
     chooseFolder: () => ipcRenderer.invoke('library:choose-folder'),
