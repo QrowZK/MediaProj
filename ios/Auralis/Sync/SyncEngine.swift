@@ -62,7 +62,7 @@ final class SyncEngine: ObservableObject {
         uname(&info)
         let mirror = Mirror(reflecting: info.machine)
         return mirror.children.reduce(into: "") { s, el in
-            if let v = el.value as? Int8, v != 0 { s.append(Character(UnicodeScalar(UInt8(v)))) }
+            if let v = el.value as? Int8, v > 0 { s.append(Character(UnicodeScalar(UInt8(bitPattern: v)))) }
         }
     }
 
