@@ -223,6 +223,7 @@ function scanFolders(folders) {
       await writeJson(LIBRARY_FILE(), library);
       cachedLibrary = library;
       mediaServer?.bumpUpdateId();
+      iphoneSync?.libraryChanged();
       return library;
     } finally {
       worker?.terminate().catch(() => {});
@@ -796,6 +797,7 @@ function registerIpc() {
         await writeJson(LIBRARY_FILE(), updated);
         cachedLibrary = updated;
         mediaServer?.bumpUpdateId();
+        iphoneSync?.libraryChanged();
         // the native engine holds its own copies of the playing/next track
         nativeEngine?.refreshTracks(res.results);
         return { ...res, library: updated };
@@ -989,6 +991,62 @@ async function rendererAddresses(location) {
 async function ensureServerForZone() {
   if (getMediaServer().status().running) return;
   await syncMediaServer();
+}
+
+// ---------------------------------------------------------------------------
+// iPhone sync: serve a chosen list of tracks to paired Auralis iPhone apps on
+// the LAN (electron/iphone-sync.js, protocol in docs/iphone-sync-protocol.md)
+// ---------------------------------------------------------------------------
+
+const { IphoneSyncService } = require('./iphone-sync');
+let iphoneSync = null;
+
+async function getIphoneSync() {
+  if (!iphoneSync) {
+    await getCachedLibrary();
+    const svc = new IphoneSyncService({
+      dataFile: path.join(app.getPath('userData'), 'iphone-sync.json'),
+      cacheDir: path.join(app.getPath('userData'), 'iphone-sync-cache'),
+      getLibrary: () => cachedLibrary || { folders: [], tracks: [] },
+      // only ever hand out files from the art cache
+      resolveArtPath: (url) => {
+        const p = decodeMediaUrl(url);
+        return p && isInsideDir(ART_CACHE_DIR(), p) ? p : null;
+      },
+      serverName: require('os').hostname(),
+      appVersion: app.getVersion(),
+      onChange: (status) => mainWindow?.webContents.send('iphone-sync:status', status),
+    });
+    await svc.load();
+    iphoneSync = svc;
+  }
+  return iphoneSync;
+}
+
+// Start/stop errors (port taken, firewall) come back as status.error so the
+// settings card can say what went wrong instead of failing silently.
+async function iphoneSyncStatus(svc, err) {
+  const s = svc.status();
+  return err ? { ...s, error: err.message } : s;
+}
+
+function registerIphoneSyncIpc() {
+  ipcMain.handle('iphone-sync:status', async () => iphoneSyncStatus(await getIphoneSync()));
+  ipcMain.handle('iphone-sync:set-config', async (_e, partial) => {
+    const svc = await getIphoneSync();
+    try { await svc.setConfig(partial || {}); return iphoneSyncStatus(svc); } catch (err) { return iphoneSyncStatus(svc, err); }
+  });
+  ipcMain.handle('iphone-sync:set-list', async (_e, list) => (await getIphoneSync()).setList(list || {}));
+  ipcMain.handle('iphone-sync:start-pairing', async () => {
+    const svc = await getIphoneSync();
+    let pr;
+    try { pr = await svc.startPairing(); } catch (err) { return { error: err.message }; }
+    const QRCode = require('qrcode');
+    const qrSvg = await QRCode.toString(pr.payload, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+    return { ...pr, qrSvg };
+  });
+  ipcMain.handle('iphone-sync:cancel-pairing', async () => (await getIphoneSync()).cancelPairing());
+  ipcMain.handle('iphone-sync:revoke-device', async (_e, id) => (await getIphoneSync()).revokeDevice(String(id)));
 }
 
 function registerUpnpIpc() {
@@ -1271,12 +1329,15 @@ app.whenReady().then(async () => {
   setupAutoUpdater();
   registerNativeIpc();
   registerUpnpIpc();
+  registerIphoneSyncIpc();
   // Loaded up front so the id lookups in the playback handlers never wait on
   // disk (a play and the pause right behind it stay in order).
   await Promise.all([getCachedLibrary(), trustedIrPath()]).catch(() => {});
   createWindow();
   // resume the media server if it was enabled last session
   upnpConfig().then((cfg) => { if (cfg.enabled) applyUpnpConfig({}); }).catch(() => {});
+  // resume iPhone sync serving if it was enabled last session
+  getIphoneSync().then((svc) => (svc.state.enabled ? svc.start() : null)).catch(() => {});
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -1290,6 +1351,7 @@ app.on('before-quit', () => {
   try { nativeEngine?.stopAll(); } catch {}
   try { rendererEngine?.stopAll(); } catch {}
   try { mediaServer?.stop(); } catch {}
+  try { iphoneSync?.stop(); } catch {}
 });
 
 app.on('window-all-closed', () => {

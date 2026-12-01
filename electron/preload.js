@@ -119,6 +119,19 @@ contextBridge.exposeInMainWorld('auralis', {
     nowPlaying: (track) => ipcRenderer.invoke('lastfm:now-playing', track),
     scrobble: (scrobble) => ipcRenderer.invoke('lastfm:scrobble', scrobble),
   },
+  iphoneSync: {
+    status: () => ipcRenderer.invoke('iphone-sync:status'),
+    setConfig: (partial) => ipcRenderer.invoke('iphone-sync:set-config', partial),
+    setList: (list) => ipcRenderer.invoke('iphone-sync:set-list', list),
+    startPairing: () => ipcRenderer.invoke('iphone-sync:start-pairing'),
+    cancelPairing: () => ipcRenderer.invoke('iphone-sync:cancel-pairing'),
+    revokeDevice: (id) => ipcRenderer.invoke('iphone-sync:revoke-device', id),
+    onStatus: (cb) => {
+      const listener = (_e, data) => cb(data);
+      ipcRenderer.on('iphone-sync:status', listener);
+      return () => ipcRenderer.removeListener('iphone-sync:status', listener);
+    },
+  },
   shell: {
     showTrack: (id) => ipcRenderer.invoke('shell:show-track', id),
     showFolder: (dir) => ipcRenderer.invoke('shell:show-folder', dir),

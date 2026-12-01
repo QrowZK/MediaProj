@@ -275,4 +275,4 @@ class LibraryExporter {
   }
 }
 
-module.exports = { LibraryExporter, FORMATS };
+module.exports = { LibraryExporter, FORMATS, cueSegmentArgs, cueTrimsToFlac };

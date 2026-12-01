@@ -408,6 +408,7 @@ function renderAlbumDetail() {
           </button>
           <button class="btn" id="hero-shuffle">Shuffle</button>
           <button class="btn" id="hero-export">Export…</button>
+          <button class="btn" id="hero-iphone" data-key="${esc(album.key)}">${iphoneButtonLabel('album', album.key)}</button>
           <button class="btn" id="hero-analyze">Analyze</button>
           ${qualityBadgeClass(album.best) ? `<span class="badge ${qualityBadgeClass(album.best)}">${esc(qualityLabel(album.best))}</span>` : ''}
         </div>
@@ -423,6 +424,7 @@ function renderAlbumDetail() {
     playTracks(album.tracks, Math.floor(Math.random() * album.tracks.length));
   });
   $('#hero-export').addEventListener('click', () => openExportModal(album.tracks, album.album));
+  $('#hero-iphone').addEventListener('click', () => toggleIphoneItem('album', album.key, `${album.album} — ${album.artist}`));
   $('#hero-analyze').addEventListener('click', () => analyzeLoudness(album.tracks, album.album));
   bindTrackTable(album.tracks);
 }
@@ -789,6 +791,7 @@ function renderArtistDetail() {
             <svg viewBox="0 0 24 24" width="15" height="15"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
             Play All
           </button>
+          <button class="btn" id="artist-iphone" data-key="${esc(name)}">${iphoneButtonLabel('artist', name)}</button>
         </div>
       </div>
     </div>
@@ -805,6 +808,7 @@ function renderArtistDetail() {
     </div>`;
   $('#back-btn').addEventListener('click', () => go('artists'));
   $('#artist-play').addEventListener('click', () => playTracks(tracks, 0));
+  $('#artist-iphone').addEventListener('click', () => toggleIphoneItem('artist', name, name));
   content.querySelectorAll('.album-card').forEach((card) => {
     card.addEventListener('click', (e) => {
       if (e.target.closest('.play-fab')) return;
@@ -1123,12 +1127,14 @@ function renderPlaylist() {
       <button class="btn primary" id="pl-play">Play</button>
       ${p.smart ? '<button class="btn" id="pl-edit">Edit Rules</button>' : ''}
       ${tracks.length ? '<button class="btn" id="pl-export">Export…</button>' : ''}
+      <button class="btn" id="pl-iphone" data-key="${esc(p.id)}">${iphoneButtonLabel('playlist', p.id)}</button>
       <button class="btn danger" id="pl-delete">Delete</button>
     </div>
     ${tracks.length ? trackTable(tracks) : `<p style="color:var(--text-3)">${p.smart ? 'No tracks match these rules yet.' : 'Right-click any track → “Add to Playlist”.'}</p>`}`;
   $('#pl-play').addEventListener('click', () => tracks.length && playTracks(tracks, 0));
   $('#pl-edit')?.addEventListener('click', () => openSmartPlaylistBuilder(p));
   $('#pl-export')?.addEventListener('click', () => openExportModal(tracks, p.name));
+  $('#pl-iphone').addEventListener('click', () => toggleIphoneItem('playlist', p.id, p.name));
   $('#pl-delete').addEventListener('click', async () => {
     state.playlists = state.playlists.filter((x) => x.id !== p.id);
     await savePlaylists();
@@ -1166,6 +1172,7 @@ function pushUpnpSnapshot() {
     }));
     window.auralis.upnp.playlistsSnapshot(snapshot).catch(() => {});
   }, 500);
+  pushIphoneSyncList();
 }
 
 function promptModal(title, placeholder, onSubmit) {
@@ -1238,6 +1245,8 @@ async function renderSettings() {
           <button class="btn" id="settings-reanalyze-library" ${state.library.tracks.length ? '' : 'disabled'}>Re-analyze All</button>
         </div>
       </div>
+
+      <div class="settings-card" id="iphone-sync-card">${iphoneSyncCardHtml()}</div>
 
       <div class="settings-card">
         <h3>Audio Output</h3>
@@ -2024,7 +2033,238 @@ async function renderSettings() {
       saveSettingsDebounced();
     });
   });
+  bindIphoneSyncCard();
 }
+
+// ── iPhone sync ─────────────────────────────────────────────────────────
+// The list lives in main (iphone-sync.json); the renderer resolves it to an
+// ordered track snapshot because it owns playlist (incl. smart) evaluation.
+
+let iphoneStatus = null;
+let iphoneListItems = [];
+let iphonePairModal = null; // set while the pairing modal is open
+
+function fmtBytes(n) {
+  if (!n) return '0 MB';
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + ' GB';
+  return Math.max(1, Math.round(n / 1e6)) + ' MB';
+}
+
+function agoText(ms) {
+  if (!ms) return 'never';
+  const s = Math.round((Date.now() - ms) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(ms).toLocaleDateString();
+}
+
+function isOnIphone(type, key) {
+  return iphoneListItems.some((i) => i.type === type && i.key === key);
+}
+
+function resolveIphoneList(items) {
+  const trackIds = [];
+  const seen = new Set();
+  const playlists = [];
+  const add = (t) => { if (t && !seen.has(t.id)) { seen.add(t.id); trackIds.push(t.id); } };
+  for (const it of items) {
+    if (it.type === 'album') {
+      groupAlbums(state.library.tracks.filter((t) => t.albumKey === it.key)).forEach((a) => a.tracks.forEach(add));
+    } else if (it.type === 'artist') {
+      groupAlbums(state.library.tracks.filter((t) => t.albumArtist === it.key)).forEach((a) => a.tracks.forEach(add));
+    } else if (it.type === 'playlist') {
+      const p = state.playlists.find((x) => x.id === it.key);
+      if (!p) continue;
+      const ts = playlistTracks(p);
+      ts.forEach(add);
+      playlists.push({ id: p.id, name: p.name, trackIds: ts.map((t) => t.id) });
+    } else if (it.type === 'track') {
+      add(state.library.tracks.find((t) => t.id === it.key));
+    }
+  }
+  return { items, trackIds, playlists };
+}
+
+let iphonePushTimer = null;
+function pushIphoneSyncList() {
+  if (!iphoneStatus) return;
+  clearTimeout(iphonePushTimer);
+  iphonePushTimer = setTimeout(async () => {
+    try { iphoneStatus = await window.auralis.iphoneSync.setList(resolveIphoneList(iphoneListItems)); } catch { /* main gone */ }
+    iphonePushTimer = null;
+    refreshIphoneSyncUi();
+  }, 300);
+}
+
+async function toggleIphoneItem(type, key, label) {
+  const on = !isOnIphone(type, key);
+  iphoneListItems = on
+    ? [...iphoneListItems, { type, key, label }]
+    : iphoneListItems.filter((i) => !(i.type === type && i.key === key));
+  if (!iphoneStatus) iphoneStatus = await window.auralis.iphoneSync.status().catch(() => null);
+  pushIphoneSyncList();
+  const unpaired = !(iphoneStatus?.devices || []).length;
+  toast(on ? `“${label}” will sync to your iPhone${unpaired ? ' — pair one in Settings' : ''}`
+    : `Removed “${label}” from iPhone sync`);
+  refreshIphoneSyncUi();
+}
+
+function iphoneButtonLabel(type, key) {
+  return isOnIphone(type, key) ? '✓ On iPhone' : 'Sync to iPhone';
+}
+
+// Keeps the visible bits in step with status pushes from main.
+function refreshIphoneSyncUi() {
+  const card = $('#iphone-sync-card');
+  if (card) { card.innerHTML = iphoneSyncCardHtml(); bindIphoneSyncCard(); }
+  for (const [id, type] of [['hero-iphone', 'album'], ['artist-iphone', 'artist'], ['pl-iphone', 'playlist']]) {
+    const b = document.getElementById(id);
+    if (b) b.textContent = iphoneButtonLabel(type, b.dataset.key);
+  }
+  if (iphonePairModal) updatePairModal();
+}
+
+function iphoneSyncCardHtml() {
+  const st = iphoneStatus;
+  if (!st) return '<h3>iPhone Sync</h3><div class="desc">Loading…</div>';
+  const typeLabel = { album: 'Album', artist: 'Artist', playlist: 'Playlist', track: 'Track' };
+  const list = st.list || { items: [], trackCount: 0 };
+  const prep = st.prepare || {};
+  const serving = st.running
+    ? `Ready on ${(st.addresses || [])[0] || 'this PC'}:${st.port}`
+    : (st.enabled ? 'Not running' : 'Off');
+  return `
+    <h3>iPhone Sync
+      <button class="toggle ${st.enabled ? 'on' : ''}" id="toggle-iphone-sync" style="margin-left:auto"></button>
+    </h3>
+    <div class="desc">Copies the albums, artists and playlists you choose to the Auralis iPhone app over your home Wi-Fi. Open the app on the same network and it downloads what's new and removes what you've taken off the list.</div>
+    <div class="hint keep" id="iphone-sync-serving" style="margin:6px 0 10px">${esc(serving)}${st.error ? ` — <span class="iphone-error">${esc(st.error)}</span>` : ''}</div>
+    <div class="lbl" style="margin-bottom:6px">Paired iPhones</div>
+    <div id="iphone-device-list">
+      ${(st.devices || []).map((d) => `
+        <div class="folder-row">
+          <span>${esc(d.name)}<span class="hint keep" style="display:block">Last seen ${esc(agoText(d.lastSeen))}${d.report ? ` · ${d.report.haveCount}/${d.report.totalCount} tracks${d.report.bytes ? ` · ${fmtBytes(d.report.bytes)}` : ''}${d.report.failed ? ` · ${d.report.failed} failed` : ''}` : ''}</span></span>
+          <button class="rm" data-revoke="${esc(d.id)}">Unpair</button>
+        </div>`).join('') || '<div class="desc keep">No iPhone paired yet.</div>'}
+    </div>
+    <div style="display:flex;gap:10px;margin:10px 0 4px">
+      <button class="btn primary" id="iphone-pair">Pair iPhone…</button>
+    </div>
+    <div class="setting-row">
+      <div><div class="lbl">Format</div>
+        <div class="hint">iPhones can't play APE, WavPack, DSD, Ogg or Opus — those are always converted. Converted files are cached so re-syncing is instant.</div></div>
+      <select class="styled" style="width:240px" id="iphone-format">
+        ${Object.entries(st.formats || {}).map(([k, l]) => `<option value="${esc(k)}" ${st.format === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}
+      </select>
+    </div>
+    <div class="setting-row">
+      <div><div class="lbl">Downsample hi-res to 16-bit/44.1 kHz</div>
+        <div class="hint">Saves space on the phone. CD-quality and lossy files are untouched.</div></div>
+      <button class="toggle ${st.downsample ? 'on' : ''}" id="iphone-downsample"></button>
+    </div>
+    <div class="lbl" style="margin:10px 0 6px">On the iPhone list
+      <span class="hint keep" style="font-weight:400">· ${list.trackCount} tracks · about ${fmtBytes(list.approxBytes)}${list.transcodeCount ? ` · ${list.transcodeCount} converted` : ''}${list.missing ? ` · ${list.missing} no longer in library` : ''}</span>
+    </div>
+    ${prep.active || prep.queued ? `<div class="hint keep" style="margin-bottom:6px">Preparing conversions… ${prep.done}/${prep.total}</div>` : ''}
+    <div id="iphone-list">
+      ${(list.items || []).map((i, n) => `
+        <div class="folder-row"><span>${esc(typeLabel[i.type] || i.type)} · ${esc(i.label || i.key)}</span><button class="rm" data-unlist="${n}">Remove</button></div>`).join('')
+        || '<div class="desc keep">Nothing yet — use “Sync to iPhone” on an album, artist or playlist, or right-click a track.</div>'}
+    </div>`;
+}
+
+function bindIphoneSyncCard() {
+  $('#toggle-iphone-sync')?.addEventListener('click', async (e) => {
+    const on = !e.target.classList.contains('on');
+    e.target.classList.toggle('on', on);
+    iphoneStatus = await window.auralis.iphoneSync.setConfig({ enabled: on });
+    if (on) pushIphoneSyncList();
+    refreshIphoneSyncUi();
+  });
+  $('#iphone-pair')?.addEventListener('click', () => openIphonePairModal());
+  $('#iphone-format')?.addEventListener('change', async (e) => {
+    iphoneStatus = await window.auralis.iphoneSync.setConfig({ format: e.target.value });
+    refreshIphoneSyncUi();
+  });
+  $('#iphone-downsample')?.addEventListener('click', async (e) => {
+    iphoneStatus = await window.auralis.iphoneSync.setConfig({ downsample: !e.target.classList.contains('on') });
+    refreshIphoneSyncUi();
+  });
+  document.querySelectorAll('#iphone-device-list [data-revoke]').forEach((b) => b.addEventListener('click', async () => {
+    iphoneStatus = await window.auralis.iphoneSync.revokeDevice(b.dataset.revoke);
+    toast('iPhone unpaired — it can no longer sync until paired again');
+    refreshIphoneSyncUi();
+  }));
+  document.querySelectorAll('#iphone-list [data-unlist]').forEach((b) => b.addEventListener('click', () => {
+    const it = iphoneListItems[Number(b.dataset.unlist)];
+    if (it) toggleIphoneItem(it.type, it.key, it.label);
+  }));
+}
+
+async function openIphonePairModal() {
+  const root = $('#modal-root');
+  const pr = await window.auralis.iphoneSync.startPairing();
+  if (!pr || pr.error) { toast(`Couldn't start pairing: ${pr?.error || 'unknown error'}`, true); return; }
+  iphoneStatus = await window.auralis.iphoneSync.status().catch(() => iphoneStatus);
+  const code = pr.code.replace(/(.{4})(.{4})/, '$1-$2');
+  root.innerHTML = `
+    <div class="modal iphone-pair-modal">
+      <h3>Pair an iPhone</h3>
+      <div class="desc">Open Auralis on your iPhone, tap <b>Pair with computer</b>, and scan this code. Your iPhone must be on the same Wi-Fi network.</div>
+      <div class="iphone-qr">${pr.qrSvg}</div>
+      <div class="iphone-pair-manual">
+        <div class="hint">Or enter it by hand</div>
+        <div><span class="hint">Address</span> <code>${esc((pr.addresses || [])[0] || '?')}:${esc(String(pr.port))}</code></div>
+        <div><span class="hint">Code</span> <code class="iphone-code">${esc(code)}</code></div>
+      </div>
+      <div class="hint" id="iphone-pair-state">Waiting for your iPhone…</div>
+      <div class="modal-actions">
+        <button class="btn" id="iphone-pair-close">Cancel</button>
+      </div>
+    </div>`;
+  root.classList.remove('hidden');
+  const m = { deviceIds: new Set((iphoneStatus?.devices || []).map((d) => d.id)), expiresAt: pr.expiresAt, done: false };
+  m.close = (cancel) => {
+    if (cancel) window.auralis.iphoneSync.cancelPairing().catch(() => {});
+    clearInterval(m.timer);
+    if (iphonePairModal === m) iphonePairModal = null;
+    root.classList.add('hidden');
+    root.innerHTML = '';
+  };
+  iphonePairModal = m;
+  $('#iphone-pair-close').addEventListener('click', () => m.close(!m.done));
+  m.timer = setInterval(updatePairModal, 1000);
+  updatePairModal();
+}
+
+function updatePairModal() {
+  const m = iphonePairModal;
+  const el = $('#iphone-pair-state');
+  if (!m || !el || m.done) return;
+  const fresh = (iphoneStatus?.devices || []).find((d) => !m.deviceIds.has(d.id));
+  if (fresh) {
+    m.done = true;
+    el.textContent = `✓ Paired with ${fresh.name}`;
+    el.classList.add('iphone-paired');
+    $('#iphone-pair-close').textContent = 'Done';
+    setTimeout(() => m.close(false), 1800);
+    return;
+  }
+  const left = Math.max(0, Math.round((m.expiresAt - Date.now()) / 1000));
+  if (left === 0 || (iphoneStatus && !iphoneStatus.pairing)) {
+    el.textContent = 'This code is no longer valid. Close and start pairing again.';
+    return;
+  }
+  el.textContent = `Waiting for your iPhone… (code valid for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')})`;
+}
+
+window.auralis.iphoneSync.onStatus((s) => {
+  iphoneStatus = s;
+  // a local edit still on its way to main wins over an older echo
+  if (s?.list?.items && !iphonePushTimer) iphoneListItems = s.list.items;
+  refreshIphoneSyncUi();
+});
 
 // ── Speaker correction config ──
 
@@ -2198,6 +2438,7 @@ async function runScan(folders) {
     if (lib) {
       state.library = lib;
       refreshQueueTracks();
+      pushIphoneSyncList();
       toast(`Library updated — ${lib.tracks.length.toLocaleString()} tracks`);
       render();
     }
@@ -2381,7 +2622,7 @@ async function analyzeLoudness(tracks, label, { force = false } = {}) {
     loudnessActive = false;
     hideLoudnessStrip();
     if (!res.ok && res.error) { toast(res.error, true); return; }
-    if (res.library) { state.library = res.library; refreshQueueTracks(); render(); }
+    if (res.library) { state.library = res.library; refreshQueueTracks(); pushIphoneSyncList(); render(); }
     if (res.cancelled) { toast(`Analysis cancelled — ${res.analyzed} analyzed`); return; }
     const bits = [`${res.analyzed} analyzed`];
     if (res.skipped) bits.push(`${res.skipped} already done`);
@@ -3175,6 +3416,8 @@ function openTrackMenu(e, tracks, idx, playlistCtx = null) {
       } }] : []),
     { sep: true },
     { label: 'Export…', fn: () => openExportModal([track], track.title) },
+    { label: isOnIphone('track', track.id) ? 'Remove from iPhone Sync' : 'Sync to iPhone',
+      fn: () => toggleIphoneItem('track', track.id, `${track.title} — ${track.artist}`) },
     { label: 'Analyze loudness', fn: () => analyzeLoudness([track], track.title, { force: true }) },
     { label: 'Show in File Explorer', fn: () => window.auralis.shell.showTrack(track.id) },
   ];
@@ -3448,6 +3691,10 @@ $$('.nav-item[data-view]').forEach((btn) =>
   }
   updateEqButton();
   updateTransportUi();
+  try {
+    iphoneStatus = await window.auralis.iphoneSync.status();
+    iphoneListItems = iphoneStatus.list?.items || [];
+  } catch { /* sync unavailable */ }
   render();
   pushUpnpSnapshot();
 })();

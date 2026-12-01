@@ -1614,3 +1614,15 @@ body.mini { background: transparent; }
   border: 1px solid var(--line-strong);
 }
 #export-strip .es-cancel:hover, #loudness-strip .es-cancel:hover { color: var(--text-1); border-color: var(--text-3); }
+
+/* ── iPhone sync ── */
+.iphone-pair-modal { width: 420px; max-width: calc(100vw - 32px); }
+.iphone-pair-modal .desc { margin-bottom: 14px; }
+.iphone-qr { display: flex; justify-content: center; margin: 4px 0 14px; }
+.iphone-qr svg { width: 220px; height: 220px; background: #fff; padding: 8px; border-radius: 10px; }
+.iphone-pair-manual { display: grid; gap: 4px; margin-bottom: 12px; font-size: 13px; }
+.iphone-pair-manual code { font-family: ui-monospace, Consolas, monospace; user-select: all; }
+.iphone-code { font-size: 20px; letter-spacing: 2px; color: var(--accent); }
+#iphone-pair-state { margin-bottom: 14px; }
+.iphone-paired { color: var(--accent); font-weight: 600; }
+.iphone-error { color: var(--danger); }
