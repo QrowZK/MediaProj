@@ -1,0 +1,69 @@
+name: Auralis
+options:
+  bundleIdPrefix: com.auralis
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+targets:
+  Auralis:
+    type: application
+    platform: iOS
+    sources:
+      - path: Auralis
+    info:
+      path: Auralis/Info.plist
+      properties:
+        CFBundleDisplayName: Auralis
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIUserInterfaceStyle: Dark
+        UIBackgroundModes:
+          - audio
+        NSLocalNetworkUsageDescription: Auralis finds your computer on your home Wi-Fi to sync your music.
+        NSBonjourServices:
+          - _auralis._tcp
+        NSCameraUsageDescription: Auralis uses the camera to scan the pairing code shown on your computer.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.auralis.player.ios.pair
+            CFBundleURLSchemes:
+              - auralis
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.auralis.player.ios
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+  AuralisTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: AuralisTests
+    dependencies:
+      - target: Auralis
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.auralis.player.ios.tests
+schemes:
+  Auralis:
+    build:
+      targets:
+        Auralis: all
+        AuralisTests: [test]
+    test:
+      targets:
+        - AuralisTests

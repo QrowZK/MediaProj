@@ -1,0 +1,53 @@
+name: iOS app
+
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Unit tests (simulator)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          ids = [d["udid"] for rt, ds in sorted(data.items(), reverse=True) if "iOS" in rt for d in ds if d["name"].startswith("iPhone")]
+          print(ids[0])')
+          echo "Simulator: $DEVICE_ID"
+          xcodebuild test -project Auralis.xcodeproj -scheme Auralis \
+            -destination "id=$DEVICE_ID" CODE_SIGNING_ALLOWED=NO 2>&1 | tail -n 200
+
+      - name: Build unsigned .ipa
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild build -project Auralis.xcodeproj -scheme Auralis -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tail -n 100
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Auralis.app Payload/
+          zip -qry Auralis-unsigned.ipa Payload
+          ls -la Auralis-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Auralis-iOS-unsigned-ipa
+          path: ios/Auralis-unsigned.ipa
+          if-no-files-found: error

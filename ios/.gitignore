@@ -1,0 +1,5 @@
+Auralis.xcodeproj/
+Auralis/Info.plist
+build/
+*.ipa
+Payload/
